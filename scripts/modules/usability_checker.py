@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 import requests
 
 from modules.classifier import (
-    SCOPE_PAGE, SCOPE_SITE, SUBMIT_UNCHECKED, TYPE_BACKLINK, VERDICT_FREE, VERDICT_NO, Judgement,
+    SCOPE_PAGE, SCOPE_SITE, SUBMIT_UNCHECKED, TYPE_BACKLINK, VERDICT_FREE, VERDICT_NO, VERDICT_UNKNOWN, Judgement,
     classify_fetch_failure, classify_page,
 )
 from modules.link_signals import (
@@ -74,7 +74,13 @@ class UsabilityChecker:
             List[Dict]: 待检查页面列表
         """
         max_per_domain = self.config.get('max_pages_per_domain', 3)
-        domain_counts = Counter(bare_host(b.get('domain_from') or '') for b in backlinks)  # www. 和不带 www. 算同一个外链网站
+        # 每个外链网站给竞品几条外链：www. 和不带 www. 算同一个外链网站；拉的时候按域名分组只拉了几条的，用接口给的分组总数 group_count
+        rows, grouped = Counter(), Counter()
+        for b in backlinks:
+            site = bare_host(b.get('domain_from') or '')
+            rows[site] += 1
+            grouped[site] = max(grouped[site], b.get('group_count') or 0)
+        domain_counts = Counter({site: max(rows[site], grouped[site]) for site in rows})
         old_reviews = {url: dict(review, final_scope=SCOPE_PAGE) for url, review in (page_reviews or {}).items()}
         own = {p['url_from']: p for p in (old_pages or []) if p.get('final_verdict')}
         old_reviews.update(own)
@@ -119,17 +125,22 @@ class UsabilityChecker:
     def run(self, run_dir: Path, data: dict, target: str, skip_checked: bool = False):
         """逐个检查 data['pages']，每查完一个就保存；skip_checked=True 时跳过已检查过的页面（接着查）"""
         pages = data['pages']
+        from_google = (data.get('fetch') or {}).get('method') == 'google'  # 谷歌搜索来的页面另有一条规则，见 check_page
         todo = [p for p in pages if not (skip_checked and p.get('checked_at'))]
         if skip_checked:
             self.logger.info(f"已检查 {len(pages) - len(todo)} 个，接着查剩下的 {len(todo)} 个")
         for idx, page in enumerate(todo, 1):
-            self.check_page(page, target)
+            self.check_page(page, target, from_google)
             save_results(run_dir, data)
             self.logger.info(f"[{idx}/{len(todo)}] {page['auto_verdict']} | {page['url_from']} | "
                              f"{'；'.join(page['auto_reasons'])}")
 
-    def check_page(self, page: Dict, target: str):
-        """判断一个外链页面，结果写进 page"""
+    def check_page(self, page: Dict, target: str, from_google: bool = False):
+        """
+        判断一个外链页面，结果写进 page
+        from_google：这页是谷歌搜「竞品域名」搜出来的，不是外链数据库给的；页面正常打开却找不到指向竞品的链接，
+        多半是同名内容或只提了名字没放链接，直接判不可用（页面范围），不进人工复核
+        """
         url, domain = page['url_from'], page['domain_from']
         platform_types = page['backlink'].get('domain_from_platform_type') or []
         signals = None
@@ -154,6 +165,10 @@ class UsabilityChecker:
                     submit_page = self.check_submit_page(signals['submit_links'][0])
                     signals['submit_page'] = submit_page
                     result = classify_page(signals, platform_types, url, submit_page)
+                if from_google and result.verdict == VERDICT_UNKNOWN and not signals['competitor_link']['found'] \
+                        and not signals['js_rendered']:
+                    result = Judgement(VERDICT_NO, ['谷歌搜到这个页面，但页面上没有指向竞品的链接：多半是同名内容，或只提了名字没放链接'],
+                                       scope=SCOPE_PAGE)
 
         page['auto_verdict'] = result.verdict
         page['auto_group'] = result.group
@@ -161,7 +176,7 @@ class UsabilityChecker:
         page['auto_check'] = result.check
         page['auto_scope'] = result.scope
         page['auto_from_library'] = learned is not None
-        page['auto_reasons'] = result.reasons + self._notes(page, signals, result.site_type)
+        page['auto_reasons'] = result.reasons + self._notes(page, signals, result.site_type, from_google)
         page['signals'] = signals
         page['checked_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
@@ -173,12 +188,12 @@ class UsabilityChecker:
             return {'error': failure.reasons[0]}
         return analyze_submit_page(fetch['html'])
 
-    def _notes(self, page: Dict, signals: Optional[Dict], site_type: Optional[str]) -> List[str]:
+    def _notes(self, page: Dict, signals: Optional[Dict], site_type: Optional[str], from_google: bool = False) -> List[str]:
         """附加备注：竞品链接状态、疑似自建站、垃圾域名、要求互链（业务类型已是「要挂回链或徽章」的不重复写）"""
         notes = []
         if signals:
             link = signals['competitor_link']
-            if not link['found'] and not signals['js_rendered']:
+            if not link['found'] and not signals['js_rendered'] and not from_google:  # 谷歌搜来的页面本来就不一定有链接
                 notes.append('页面上已找不到竞品链接（可能已删除）')
             elif link['found'] and not link['dofollow']:
                 notes.append('竞品链接是 nofollow')

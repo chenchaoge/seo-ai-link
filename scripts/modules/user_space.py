@@ -121,6 +121,11 @@ class UserSpace:
         path = self.profile_path(site) if site else None
         return load_hand_edited_json(path).get('industry') if path and path.exists() else None
 
+    def site_password(self, site: str) -> Optional[str]:
+        """独立站的发外链密码（profile.json 的 password），没有返回 None；只给菜单 11 递给浏览器，不许打印"""
+        path = self.profile_path(site)
+        return load_hand_edited_json(path).get('password') or None if path.exists() else None
+
     def settings(self) -> dict:
         """读用户设置，没有文件当空设置"""
         return load_hand_edited_json(self.settings_path) if self.settings_path.exists() else {}

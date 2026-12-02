@@ -26,19 +26,22 @@ REVIEW_FIELDS = ['final_verdict', 'final_group', 'final_site_type', 'final_check
 CARRY_FIELDS = REVIEW_FIELDS + ['final_scope']
 
 
-def create_run_dir(data_root: Path, target: str) -> Path:
+def create_run_dir(data_root: Path, target: str, prefix: Optional[str] = None) -> Path:
     """
     为一次查询新建运行目录（含 raw/ 子目录）
 
     Args:
         data_root: data 根目录
         target: 目标网址或域名
+        prefix: 目录名里竞品前面加的前缀（谷歌搜索来的加 google，和 DataForSEO 的那次分开），没有不加
 
     Returns:
         Path: 运行目录
     """
     slug = re.sub(r'^https?://', '', target.strip().lower())
     slug = re.sub(r'[^0-9a-z.-]+', '_', slug).strip('_')[:80]
+    if prefix:
+        slug = f"{prefix}_{slug}"
     run_dir = data_root / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{slug}"
     (run_dir / 'raw').mkdir(parents=True, exist_ok=True)
     return run_dir

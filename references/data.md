@@ -20,6 +20,7 @@
     ├── settings.json           用户设置
     ├── update_notes.json       报告右上角的更新备注（AI 写，见 report.md）
     ├── dataforseo.txt          DataForSEO 账号（菜单 6 拷一份空的，用户要挖竞品外链时自己填）
+    ├── google_hits_<竞品域名>.jsonl  谷歌搜索的临时结果（AI 边搜边写，菜单 12 导入时挪进那批的 raw/，见 google.md）
     ├── library/                用户外链库（usable_sites.jsonl、unusable_sites.jsonl）
     ├── sites/<独立站域名>/      profile.json 提交资料（含所属行业）、ledger.json 提交台账、logo 和截图
     └── analyses/<分析结果目录>/  每查一次竞品一个：raw/ 原始数据、results.json、reviews.json、
@@ -29,8 +30,9 @@
 
 - **第一次用**：程序报「还没设置用户目录」时先做 setup.md「基础工作准备」，用户给了文件夹路径再做 setup.md「建用户目录」（菜单 6）。
 - **新建独立站**：跑菜单 7（第二行：独立站域名），会建 `data/sites/<域名>/profile.json`（从模板拷，自动生成发外链密码）。发外链邮箱照 accounts.md「发外链账号」找用户要，其余提交资料照 submit.md「准备」填。
-- **settings.json**：`current_site` 当前发外链的独立站（整理结果时免费类外链网站进它的台账，换独立站就改这里）；`default_target` 菜单 1 直接回车查的竞品；`dataforseo_env_file` DataForSEO 账号文件（里面写「DataForSEO_API_login=」「DataForSEO_API_password=」两行，老的 DATAFORSEO_USERNAME / DATAFORSEO_PASSWORD 写法也认），空着就用 `data/dataforseo.txt`。账号由用户自己填进文件，AI 不在对话里收、不打印。
-- **日志**：菜单 1～4 的日志写进那一批分析结果目录（菜单 1 查多个目标时，每个目标的日志进各自的目录）；菜单 5～10 只在屏幕上打印。
+- **分析结果目录名**：`<时间>_<竞品>` 是菜单 1 用 DataForSEO 查的；`<时间>_google_<竞品域名>` 是菜单 12 导入谷歌搜索结果的（见 google.md），raw/ 里放搜索结果文件 google_hits.jsonl，results.json 的 fetch.method 是 google。谷歌来的外链没有权重、dofollow 这些字段，都是 null，复核、提交时亲眼看到再按「外链库」的规则填。同一个竞品两种目录可以都有，封顶合着算（analyze.md「挖掘封顶」）。
+- **settings.json**：`current_site` 当前发外链的独立站（整理结果时免费类外链网站进它的台账，换独立站就改这里）；`default_target` 菜单 1、12 直接回车查的竞品；`dataforseo_env_file` DataForSEO 账号文件（里面写「DataForSEO_API_login=」「DataForSEO_API_password=」两行，老的 DATAFORSEO_USERNAME / DATAFORSEO_PASSWORD 写法也认），空着就用 `data/dataforseo.txt`。账号由用户自己填进文件，AI 不在对话里收、不打印。
+- **日志**：菜单 1～4、12 的日志写进那一批分析结果目录（菜单 1 查多个目标时，每个目标的日志进各自的目录）；菜单 5～10 只在屏幕上打印。
 
 ## 外链库
 
@@ -51,10 +53,10 @@
 - **domain_rank**：DataForSEO 的域名权重（0–100，取看到过的最高值），整理结果时脚本自动补。
 - **dofollow**：在这个外链网站上留的链接是不是 dofollow（true / false，没记录是 null；ugc、sponsored 也算 nofollow；只给纯文本、不是链接的也记 false，reason 写「只给纯文本，不是链接」）。谁来填、谁能改，全 SKILL 只按这两条：
   - 自动的只填空：整理结果时脚本拿竞品链接的属性（脚本打开网页看到的，看不到就用 DataForSEO 给的）填进去，只在空着时填，不改已有的值。
-  - 人看到的直接改：任何一步 AI 或用户在浏览器里亲眼看到的（第2、3步复核、第5步核对、第6步回访），跟外链库不一样就改。回访看到的是我们自己的链接，以它为准。
-- **noindex**：在这个外链网站上，冷门产品的同类页面（和竞品外链所在页是同一种页面）会不会被禁止谷歌收录（true / false，没记录是 null）。热门产品的页面能收录、冷门的不给收录的外链网站，我们的新独立站一开始就是冷门。谁来填、谁能改，全 SKILL 只按这两条，其他步骤都不写：
+  - 人看到的直接改：任何一步 AI 或用户在浏览器里亲眼看到的（第2、3步复核、第5步核对、第6步回访），跟外链库不一样就改。回访看到的是用户独立站的链接，以它为准。
+- **noindex**：在这个外链网站上，冷门产品的同类页面（和竞品外链所在页是同一种页面）会不会被禁止谷歌收录（true / false，没记录是 null）。热门产品的页面能收录、冷门的不给收录的外链网站，用户的新独立站一开始就是冷门。谁来填、谁能改，全 SKILL 只按这两条，其他步骤都不写：
   - 第5步提交前只填空：轮到它提交、noindex 还空着时查一次（做法见 submit.md「发外链原则」第 6 条）；已经是 true / false 的不查。
-  - 第6步回访直接改：看到我们自己的页面有没有 noindex，跟外链库不一样就改，以它为准。
+  - 第6步回访直接改：看到用户独立站的页面有没有 noindex，跟外链库不一样就改，以它为准。
   - false 必须是亲眼查到能收录；没查到、找不到冷门的同类页面，一律留 null，不猜。
 - **paid_option 付费档**：免费类外链网站另有付费档（付费加速、推广位、付费套餐）时写价格和内容，没有就 null。找免费的看 verdict 是免费类；找收费的看 verdict 是付费类，或者 paid_option 有内容。自己的结论和网友经验（比如 web.cafe 投票）在免费、收费上对不上时，不互相否定，记成免费类 + paid_option 两边都算。
 - **只写外链网站本身的事实**：「独立站不符合收录范围」「刚上线的独立站先跳过」这类跟独立站有关的原因只写在提交台账；外链网站是从哪个竞品挖出来的看分析结果目录（报告里会算）；独立站有没有被收录看提交台账。外链网站会变，提交前还要再打开看一眼，跟库里不一样就更新。

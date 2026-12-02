@@ -58,14 +58,17 @@ NPM_MIRROR = 'https://registry.npmmirror.com'  # npm 国内镜像：官方源连
 NODE_MIRROR = NPM_MIRROR + '/-/binary/node/latest-v24.x/'  # Node.js 安装包的国内镜像（nodejs.org 的镜像）
 RERUN_FLAG = 'SEO_AI_LINK_START_CHECK_RERUN'  # 装完库重跑时带上，重跑那次不再装、不再重跑
 NETWORK_TIMEOUT = 15
-NET_PIP, NET_NPM, NET_DATAFORSEO, NET_WEB = (
-    '装 Python 库', '装浏览器工具 Playwright MCP（npm）', '菜单 1 查竞品外链（DataForSEO）', '打开外链网站')
+NET_PIP, NET_NPM, NET_DATAFORSEO, NET_GOOGLE, NET_WEB = (
+    '装 Python 库', '装浏览器工具 Playwright MCP（npm）', '菜单 1 查竞品外链（DataForSEO）',
+    '备选挖法用谷歌搜索（菜单 12 导入）', '打开外链网站')
 NETWORK_TARGETS = [  # (用来干什么, 官方地址, 国内镜像或 None)；对方回任何 HTTP 状态码都算连得上
     (NET_PIP, 'https://pypi.org/simple/', PIP_MIRROR + '/'),
     (NET_NPM, 'https://registry.npmjs.org/', NPM_MIRROR + '/'),
     (NET_DATAFORSEO, 'https://api.dataforseo.com/', None),
+    (NET_GOOGLE, 'https://www.google.com/', None),  # 连不上只提醒：主挖法 DataForSEO 不受影响
     (NET_WEB, 'https://example.com/', None),  # 拿一个普通网站代表
 ]
+NOTE_ONLY = {NET_GOOGLE}  # 连不上也不算要处理的联网检查
 OFFICIAL, MIRROR = '官方源', '国内镜像'  # 联网检查的结果：用哪个源；None = 都连不上
 USER_AGENT = 'seo-ai-link-start-check'
 NODE_MIN_MAJOR = 18  # Playwright MCP 的要求
@@ -143,13 +146,15 @@ def check_network(problems: List[str]) -> Dict[str, Optional[str]]:
             report(PASS, f"联网：{purpose} 正常", problems)
         elif source == MIRROR:
             report(NOTE, f"联网：{purpose} 的官方源 {official} 连不上，国内镜像 {mirror} 通，后面用镜像", problems)
+        elif purpose in NOTE_ONLY:
+            report(NOTE, f"联网：{purpose} 连不上（{official}），这台电脑用不了备选挖法；有 DataForSEO 账号就不影响", problems)
         else:
             report(TODO, f"联网：{purpose} 连不上（{official}" + (f"，镜像 {mirror} 也连不上" if mirror else '') + '）', problems)
     if not any(result.values()):
         print("    全都连不上：多半是平台没给命令联网权限（沙箱），请用户在平台设置里打开联网，或者电脑本身没网")
     if result[NET_NPM] == MIRROR:
         print(f"    装 Playwright MCP 时在 MCP 配置里加环境变量 npm_config_registry={NPM_MIRROR}"
-              "（见 references/setup.md「浏览器工具：Playwright MCP」）")
+              "（见 references/setup.md「浏览器工具」）")
     return result
 
 

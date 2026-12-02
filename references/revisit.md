@@ -37,8 +37,8 @@
 
 - result 只写 已收录 / 未见收录 / 被拒。
 - rel 写链到独立站的链接是 dofollow 还是 nofollow，没收录写 null。
-- 已收录的，顺手看收录页（我们自己的页面）有没有 noindex，怎么算 noindex 同 submit.md「发外链原则」第 6 条。
-- 外链网站本身的事实（收录页的网址格式、链接属性、收录页 noindex、实际审核多久）同时更新进用户外链库；链接属性和 noindex 以这次看到的我们自己的页面为准，外链库的 dofollow、noindex 不一样就改（规则见 data.md「外链库」）。
+- 已收录的，顺手看收录页（用户独立站的页面）有没有 noindex，怎么算 noindex 同 submit.md「发外链原则」第 6 条。
+- 外链网站本身的事实（收录页的网址格式、链接属性、收录页 noindex、实际审核多久）同时更新进用户外链库；链接属性和 noindex 以这次看到的用户独立站的页面为准，外链库的 dofollow、noindex 不一样就改（规则见 data.md「外链库」）。
 
 ## 到期提醒
 

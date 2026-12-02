@@ -2,16 +2,19 @@
 seo-ai-link 主程序（菜单启动）
 作者：陈朝歌chen（GitHub chenchaoge）
 查竞品页面/网站的外链（DataForSEO），逐个打开外链所在页面，自动预判能不能也给独立站留网址
+备选挖法：没有 DataForSEO 账号或没挖满封顶时，AI 用谷歌搜索挖（references/google.md），菜单 12 导入后走同样的预判和整理
 结论分 免费类 / 付费类 / 不可用 / 无法判断；无法判断的按 SKILL.md 的流程人工复核
 拉完外链先和外链库比对；每次整理结果把结论和所属行业（industries.json）并进用户外链库，并刷新这次分析的竞品专属库（处理清单）
 整理结果时同时把免费类外链网站加进当前独立站的提交台账（默认待提交），发外链的进度记在台账里；
 台账待提交的按发外链原则（modules/submit_policy.py）打印各档数量和今天还能发几个，菜单 9 列出排好的发外链顺序
 菜单 10 开本机外链报告网页（modules/web_app.py）：数据每次打开现算
+菜单 11 给浏览器递一次发外链密码（modules/password_handoff.py）：密码只经过程序，不打印
 SKILL 目录只放默认档案；用户自己的东西（独立站、台账、分析结果、用户外链库、报告）都在用户目录，见 modules/user_space.py
 日志写进那一批的分析结果目录；不涉及分析结果目录的菜单只在屏幕上打印
 """
 
 import logging
+import shutil
 import sys
 from collections import Counter
 from datetime import datetime
@@ -23,12 +26,16 @@ sys.dont_write_bytecode = True
 # 添加模块路径
 sys.path.append(str(Path(__file__).parent))
 
-from config import BACKLINKS_CONFIG, CHECK_CONFIG, DEFAULT_LIBRARY_FILES, USER_CONFIG_FILE
+from config import (
+    BACKLINKS_CONFIG, CHECK_CONFIG, DEFAULT_LIBRARY_FILES, GOOGLE_CONFIG, HANDOFF_SECONDS, MINING_CAP, USER_CONFIG_FILE,
+)
 from modules.backlink_fetcher import BacklinkFetcher
 from modules.classifier import VERDICT_FREE, VERDICT_UNKNOWN, final_verdict_of, rollup_by_site
 from modules.competitor_library import competitor_library_path, update_competitor_library
+from modules.google_hits import fetch_meta, hits_summary, load_hits, previous_domains, select_hits, to_backlinks
 from modules.industry import TRACK_UNKNOWN, industries_path, load_industry_marks
 from modules.link_signals import bare_host
+from modules.password_handoff import hand_over
 from modules.report_builder import generate_default_report, generate_report
 from modules.result_store import (
     apply_reviews, create_run_dir, find_latest_run_dir, load_page_reviews, load_results, save_results,
@@ -55,6 +62,9 @@ MENU = [
     ("8", "刷新 SKILL 自带的外链库网页（只读 CCG 外链库，作者改了 CCG 外链库后用）"),
     ("9", "看发外链顺序（第5步用：当前独立站台账里待提交的按发外链原则排好，今天还能发几个，不花钱）"),
     ("10", "打开外链报告网页（本机网页，打开、刷新就是最新数据，不用先跑菜单 5）"),
+    ("11", f"给浏览器递一次发外链密码（注册登录填密码用：当前独立站的密码不打印，取走一次或 {HANDOFF_SECONDS} 秒后网址就关）"),
+    ("12", f"导入谷歌搜索挖到的外链 + 自动预判（备选挖法：没有 DataForSEO 账号或菜单 1 没挖满 {MINING_CAP} 个外链网站时用，"
+           "不花钱；怎么搜、结果文件怎么记见 references/google.md）"),
     ("0", "退出"),
 ]
 LOGGER_NAME = 'seo_ai_link'
@@ -159,7 +169,8 @@ def load_credentials(space: UserSpace, logger: logging.Logger) -> Optional[tuple
     account = space.dataforseo_account()
     if not account:
         logger.error(f"DataForSEO 账号还没填：请用户自己打开 {space.env_file()}，"
-                     f"把 API login、API password 分别粘贴到「DataForSEO_API_login=」「DataForSEO_API_password=」后面")
+                     f"把 API login、API password 分别粘贴到「DataForSEO_API_login=」「DataForSEO_API_password=」后面；"
+                     f"不想用 DataForSEO 就走备选挖法：按 references/google.md 用谷歌搜索挖，再用菜单 12 导入（不花钱）")
     return account
 
 
@@ -369,31 +380,91 @@ def run_targets(space: UserSpace, targets: List[str], logger: logging.Logger, re
             logger.info(f"  {target} → {run_dir}")
 
 
-def run_fetch_and_check(space: UserSpace, target: str, credentials: tuple, checker: UsabilityChecker,
-                        logger: logging.Logger) -> Path:
-    """查一个目标：拉外链 → 自动预判 → 整理结果，返回分析结果目录"""
-    run_dir = create_run_dir(space.analyses_dir, target)
+def start_run(space: UserSpace, target: str, checker: UsabilityChecker, logger: logging.Logger,
+              prefix: Optional[str] = None) -> Tuple[Path, dict]:
+    """新建一个分析结果目录和空的 results.json，日志切到这个目录（菜单 1、12 共用）"""
+    run_dir = create_run_dir(space.analyses_dir, target, prefix)
     log_to_run_dir(logger, run_dir)
     data = {'target': target, 'created_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             'reuse_old': checker.reuse_old, 'fetch': None, 'backlinks': [], 'pages': []}  # reuse_old 给菜单 4 接着查用
     save_results(run_dir, data)
     logger.info(f"目标: {target}，分析结果目录: {run_dir}")
+    return run_dir, data
 
+
+def check_and_organize(space: UserSpace, run_dir: Path, data: dict, checker: UsabilityChecker, logger: logging.Logger):
+    """外链已在 data['backlinks'] 里：挑待查页面 → 和外链库比对 → 自动预判 → 整理结果（菜单 1、12 共用）"""
+    data['pages'] = checker.build_pages(data['backlinks'], page_reviews=old_page_reviews(space, checker, run_dir))
+    save_results(run_dir, data)
+    log_library_compare(checker, data, logger)
+    checker.run(run_dir, data, data['target'])
+    organize_results(space, run_dir, data, logger)
+
+
+def run_fetch_and_check(space: UserSpace, target: str, credentials: tuple, checker: UsabilityChecker,
+                        logger: logging.Logger) -> Path:
+    """查一个目标：拉外链 → 自动预判 → 整理结果，返回分析结果目录"""
+    run_dir, data = start_run(space, target, checker, logger)
     fetched = BacklinkFetcher(*credentials, logger).fetch(target, BACKLINKS_CONFIG, run_dir / 'raw')
-    data['fetch'] = {'total_count': fetched['total_count'], 'fetched': len(fetched['items']),
+    data['fetch'] = {'total_count': fetched['total_count'], 'fetched': len(fetched['items']), 'domains': fetched['domains'],
                      'cost': fetched['cost'], 'error': fetched['error']}
     data['backlinks'] = fetched['items']
     save_results(run_dir, data)
     if not fetched['items']:
         logger.error(f"没有拿到外链，这个目标结束（错误: {fetched['error']}）")
         return run_dir
-
-    data['pages'] = checker.build_pages(data['backlinks'], page_reviews=old_page_reviews(space, checker, run_dir))
-    save_results(run_dir, data)
-    log_library_compare(checker, data, logger)
-    checker.run(run_dir, data, target)
-    organize_results(space, run_dir, data, logger)
+    if fetched['domains'] < MINING_CAP:
+        logger.info(f"DataForSEO 挖到 {fetched['domains']} 个外链网站，没到封顶 {MINING_CAP} 个：按 references/google.md 用谷歌搜索补挖，"
+                    f"再用菜单 12 导入（不花钱）")
+    check_and_organize(space, run_dir, data, checker, logger)
     return run_dir
+
+
+def ask_google_target(space: UserSpace) -> str:
+    """菜单 12 的目标：谷歌搜的是竞品域名，输入网址也只算它所在域名（和菜单 1 查域名那次的目标名一致，封顶才能合着算）"""
+    default_target = space.settings().get('default_target')
+    hint = f"直接回车 = {default_target}" if default_target else "settings.json 没设 default_target，必须输入"
+    raw = read_input(f"请输入谷歌搜的竞品域名（{hint}）: ") or default_target
+    if not raw:
+        print("没有输入竞品，退出")
+        sys.exit(1)
+    return expand_targets(raw)[-1]
+
+
+def ask_hits_file() -> Optional[Path]:
+    """菜单 12 的谷歌搜索结果文件（AI 按 references/google.md 记的 JSONL）"""
+    raw = read_input("请输入谷歌搜索结果文件完整路径: ")
+    path = Path(raw) if raw else None
+    if not path or not path.is_file():
+        print(f"找不到谷歌搜索结果文件: {raw or '没有输入'}")
+        return None
+    return path
+
+
+def run_google_import(space: UserSpace, target: str, hits_file: Path, logger: logging.Logger, reuse_old: bool):
+    """
+    菜单12：导入 AI 用谷歌搜索挖到的外链（备选挖法）→ 自动预判 → 整理结果
+    封顶按同一个竞品之前各次分析结果里已有的外链网站数算，没有可导入的结果就不建分析结果目录
+    """
+    checker = make_checker(space, logger, reuse_old)
+    hits = load_hits(hits_file, logger)
+    known = previous_domains(space.analyses_dir, target)
+    quota = max(MINING_CAP - len(known), 0)
+    kept, stats = select_hits(hits, target, known, quota, CHECK_CONFIG.get('max_pages_per_domain', 3))
+    summary = hits_summary(stats, quota)
+    if summary:
+        logger.info(summary)
+    if not kept:
+        logger.error("没有可导入的结果，这次不建分析结果目录")
+        return
+    run_dir, data = start_run(space, target, checker, logger, GOOGLE_CONFIG['run_dir_prefix'])
+    shutil.move(str(hits_file), str(run_dir / 'raw' / GOOGLE_CONFIG['hits_file']))  # 临时文件挪进这批的 raw/，不留在外面
+    data['backlinks'] = to_backlinks(kept, target)
+    data['fetch'] = fetch_meta(len(hits), data['backlinks'], kept, MINING_CAP, len(known))
+    save_results(run_dir, data)
+    logger.info(f"导入页面 {len(data['backlinks'])} 个、外链网站 {data['fetch']['domains']} 个（其中以前没挖到过的 {stats['new_sites']} 个）；"
+                f"这个竞品之前已挖到 {len(known)} 个外链网站，封顶 {MINING_CAP} 个")
+    check_and_organize(space, run_dir, data, checker, logger)
 
 
 def run_recheck(space: UserSpace, run_dir: Path, logger: logging.Logger, reuse_old: bool):
@@ -496,6 +567,23 @@ def run_submit_order(space: UserSpace):
                   f"{item['submit_url'] or '没有提交入口'}" + (" | 先问用户" if item['needs_confirm'] else ""))
 
 
+def run_password_handoff(space: UserSpace):
+    """菜单11：开一次性本机网址，把当前独立站的发外链密码递给浏览器工具（密码不打印）"""
+    site = space.current_site()
+    if not site:
+        print(f"{space.settings_path} 没写 current_site（当前发外链的独立站）")
+        return
+    password = space.site_password(site)
+    if not password:
+        print(f"{site} 的档案里没有发外链密码：跑一次菜单 7 补上")
+        return
+    print(f"当前独立站: {site}", flush=True)
+    if hand_over(password):
+        print("密码已递给浏览器，网址已关")
+    else:
+        print(f"{HANDOFF_SECONDS} 秒内没人来取，网址已关；要填就再跑一次菜单 11")
+
+
 def run_default_report():
     """菜单8：刷新 SKILL 自带的外链库网页（只读 CCG 外链库）"""
     result = generate_default_report()
@@ -528,21 +616,31 @@ def main():
     if choice == "10":
         serve()  # 一直开着，直到程序被关掉
         return
-    targets, run_dir = None, None
+    if choice == "11":
+        run_password_handoff(space)
+        return
+    targets, run_dir, google_target, hits_file = None, None, None, None
     if choice == "1":
         targets = ask_target(space)
+    elif choice == "12":
+        google_target = ask_google_target(space)
+        hits_file = ask_hits_file()
+        if not hits_file:
+            return
     else:
         run_dir = ask_run_dir(space)
         if not run_dir:
             return
-    reuse_old = ask_reuse_old() if choice in ("1", "2") else True
+    reuse_old = ask_reuse_old() if choice in ("1", "2", "12") else True
 
     logger = setup_logging()
     if run_dir:
-        log_to_run_dir(logger, run_dir)  # 菜单 1 的分析结果目录要等建好后才有，在 run_fetch_and_check 里换
+        log_to_run_dir(logger, run_dir)  # 菜单 1、12 的分析结果目录要等建好后才有，在 start_run 里换
     try:
         if choice == "1":
             run_targets(space, targets, logger, reuse_old)
+        elif choice == "12":
+            run_google_import(space, google_target, hits_file, logger, reuse_old)
         elif choice == "2":
             run_recheck(space, run_dir, logger, reuse_old)
         elif choice == "4":
